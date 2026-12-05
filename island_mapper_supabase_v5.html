@@ -1,0 +1,345 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Island Mapper</title>
+<style>
+  *{box-sizing:border-box} body{margin:0;font:14px system-ui,Segoe UI,sans-serif;background:#171b22;color:#e8edf3}
+  header{height:54px;display:flex;align-items:center;justify-content:space-between;padding:0 16px;background:#222832;border-bottom:1px solid #39414d}
+  header strong{font-size:16px} .toolbar{display:flex;gap:7px;align-items:center;flex-wrap:wrap;padding:10px 12px;background:#202630;border-bottom:1px solid #39414d}
+  button,.filelabel{background:#343e4b;color:#eef3f8;border:1px solid #4b5868;border-radius:6px;padding:7px 10px;cursor:pointer;font:inherit}
+  button:hover,.filelabel:hover{background:#435164} button.active{background:#176b91;border-color:#36a6d5}
+  input,select{background:#171d25;color:#eef3f8;border:1px solid #4b5868;border-radius:5px;padding:7px;width:100%;min-width:0;font:inherit}
+  input[type=file]{display:none} input[type=color]{height:36px;padding:3px;cursor:pointer}
+  .layout{position:relative;display:block;height:calc(100vh - 105px);min-height:400px}
+  #wrap{position:absolute;inset:0 0 38px;min-width:0;min-height:0}
+  aside{display:none;position:absolute;z-index:5;top:12px;right:12px;bottom:50px;width:270px;background:#222832;border:1px solid #39414d;border-radius:9px;padding:15px;overflow:auto;box-shadow:0 8px 28px rgba(0,0,0,.28)}
+  .layout.has-selection aside{display:block}
+  .field{margin:0 0 15px}.field label{display:block;color:#aeb9c6;font-size:12px;margin-bottom:5px}
+  .section-title{font-size:13px;font-weight:650;margin:18px 0 10px}
+  #coordinatesBar{position:absolute;z-index:4;left:0;right:0;bottom:0;height:38px;display:flex;align-items:center;gap:20px;padding:0 13px;background:#202630;border-top:1px solid #39414d;color:#dbe4ed;font-variant-numeric:tabular-nums}
+  #coordinatesBar strong{font-weight:650;color:#fff}
+  .panel-empty{color:#aeb9c6;font-size:12px;line-height:1.5}
+  @media(max-width:760px){aside{width:250px}.hint{display:none}}
+  @media(max-width:560px){aside{left:10px;right:10px;top:10px;bottom:48px;width:auto;max-height:none}#coordinatesBar{gap:12px;padding:0 9px}}
+  #wrap{overflow:hidden;background:#f6f8fa;touch-action:none} canvas{display:block;width:100%;height:100%;cursor:none} #cursorLayer{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:2;cursor:none}
+  h3{font-size:14px;margin:0 0 12px} .row{display:grid;grid-template-columns:1fr 1fr;gap:8px}.muted{color:#aeb9c6;font-size:12px;line-height:1.45}
+  .hint{margin-left:auto;color:#b8c3d0;font-size:12px}
+  @media(max-width:720px){.layout{height:calc(100vh - 105px);min-height:300px}.hint{display:none}}
+</style>
+
+<style>
+#authArea{display:flex;align-items:center;gap:7px;margin-left:8px}
+#authPanel{display:none;position:absolute;z-index:10;top:62px;right:12px;width:280px;padding:14px;background:#222832;border:1px solid #4b5868;border-radius:8px;box-shadow:0 8px 28px rgba(0,0,0,.35)}
+#authPanel.open{display:block}#authPanel input{margin:5px 0 9px}#syncStatus{font-size:12px;color:#b8c3d0;white-space:nowrap}
+</style>
+</head>
+<body>
+<header><strong>Island Mapper</strong><span class="muted">Plano X / Z · 64 studs por región/división</span></header>
+<div class="toolbar">
+  <button id="selectBtn" class="active">↖ Seleccionar</button>
+  <button id="circleBtn">◯ Añadir isla</button>
+  <button id="deleteBtn">Eliminar isla</button>
+  <button id="fitBtn">Centrar vista</button>
+  <button id="saveBtn">Exportar mapa</button>
+  <label class="filelabel" for="loadFile">Importar mapa</label><input id="loadFile" type="file" accept=".json,application/json">
+  <span class="hint">Rueda: zoom · Arrastrar fondo: mover vista · Shift: regiones</span>
+  <div id="authArea"><span id="syncStatus">Conectando…</span><button id="authBtn">Iniciar sesión</button></div>
+  <div id="authPanel"><h3>Administración</h3><div class="field"><label for="loginEmail">Correo</label><input id="loginEmail" type="email" autocomplete="username"></div><div class="field"><label for="loginPassword">Contraseña</label><input id="loginPassword" type="password" autocomplete="current-password"></div><div class="row"><button id="loginBtn">Entrar</button><button id="cancelLoginBtn">Cancelar</button></div><p id="loginError" class="muted"></p></div>
+</div>
+<div class="layout">
+  <div id="wrap"><canvas id="map"></canvas><canvas id="cursorLayer"></canvas></div>
+  <aside>
+    <h3>Propiedades de la isla</h3>
+    <div id="emptyProperties" class="panel-empty">Seleccioná una isla para editar su nombre, color y tamaño.</div>
+    <div id="propertyFields" hidden>
+      <div class="field"><label for="islandName">Nombre</label><input id="islandName" type="text" maxlength="40" /></div>
+      <div class="field"><label for="islandColor">Color</label><input id="islandColor" type="color" value="#5796d1" /></div>
+      <div class="section-title">Tamaño</div>
+      <div class="field"><label for="sizeMeasure">Medida</label><select id="sizeMeasure"><option value="radius">Radio</option><option value="diameter">Diámetro</option></select></div>
+      <div class="field"><label for="sizeUnit">Unidad</label><select id="sizeUnit"><option value="studs">Coordenadas (studs)</option><option value="regions">Regiones (64 studs)</option></select></div>
+      <div class="field"><label for="sizeValue">Valor</label><input id="sizeValue" type="number" min="0.01" step="0.01" value="24" /></div>
+      <div class="muted">También podés cambiar el tamaño arrastrando el control azul del borde de la isla. El valor se actualizará automáticamente.</div>
+    </div>
+  </aside>
+  <div id="coordinatesBar"><strong>Cursor</strong><span id="cursorX">X: 0</span><span id="cursorZ">Z: 0</span><span id="coordinateMode" class="muted">Coordenadas</span></div>
+</div>
+<script>
+(() => {
+const canvas=document.getElementById('map'), wrap=document.getElementById('wrap'), ctx=canvas.getContext('2d'), cursorLayer=document.getElementById('cursorLayer'), cursorCtx=cursorLayer.getContext('2d');
+const $=id=>document.getElementById(id);
+const SUPABASE_URL='https://mypvkmnojliswikmfsac.supabase.co';
+const SUPABASE_PUBLISHABLE_KEY='sb_publishable_P2IiAzg58DZEH7hhthOaCA_1jQtAsrX';
+const ADMIN_UID='95e7e451-4393-4c17-9512-2caa20ce4b99';
+let db=null, session=null, saveTimer=null, loadingRemote=false;
+function isAdmin(){return !!session&&session.user&&session.user.id===ADMIN_UID}
+function setStatus(message){$('syncStatus').textContent=message}
+function updatePermissions(){
+ const admin=isAdmin();
+ for(const id of ['circleBtn','deleteBtn','saveBtn','loadFile']){const el=$(id);if(el){el.hidden=!admin;el.disabled=!admin}}
+ const fileLabel=document.querySelector('label[for="loadFile"]');if(fileLabel)fileLabel.hidden=!admin;
+ $('islandName').readOnly=!admin;$('islandColor').disabled=!admin;$('sizeMeasure').disabled=!admin;$('sizeUnit').disabled=!admin;$('sizeValue').readOnly=!admin;
+ $('authBtn').textContent=admin?'Cerrar sesión':(session?'Cuenta conectada':'Iniciar sesión');
+ if(!admin&&mode==='circle')setMode('select');
+}
+function scheduleSave(){
+ if(!isAdmin()||loadingRemote||!db)return;
+ clearTimeout(saveTimer);setStatus('Cambios pendientes…');
+ saveTimer=setTimeout(async()=>{
+  const snapshot=islands.map(a=>({name:a.name||'Isla',color:a.color||'#5796d1',x:Math.round(a.x),z:Math.round(a.z),r:Math.max(1,Math.round(a.r))}));
+  const {error}=await db.from('map_state').update({islands:snapshot,updated_at:new Date().toISOString()}).eq('id',1);
+  setStatus(error?'Error al guardar':'Guardado');if(error)console.error('Supabase save:',error);
+ },650);
+}
+async function loadRemoteMap(){
+ if(!db){setStatus('Sin conexión a Supabase');return}
+ const {data,error}=await db.from('map_state').select('islands').eq('id',1).single();
+ if(error){setStatus('Error de conexión');console.error('Supabase load:',error);return}
+ if(Array.isArray(data.islands)){
+  loadingRemote=true;
+  islands=data.islands.map(a=>({name:String(a.name||'Isla'),color:/^#[0-9a-f]{6}$/i.test(a.color||'')?a.color:'#5796d1',x:Math.round(Number(a.x)||0),z:Math.round(Number(a.z)||0),r:Math.max(1,Math.round(Number(a.r)||24))}));
+  selected=null;showEditor();draw();loadingRemote=false;
+ }
+ setStatus('Mapa sincronizado');
+}
+async function refreshAuth(){
+ if(!db)return;
+ const {data}=await db.auth.getSession();session=data.session;
+ updatePermissions();await loadRemoteMap();
+}
+let W=0,H=0, scale=1, ox=0, oy=0, mode='select', islands=[], selected=null, drag=null, pointer={x:0,y:0}, regionView=false, cursorLast=null;
+const STEP=64;
+function resize(){const r=wrap.getBoundingClientRect();const dpr=window.devicePixelRatio||1;W=r.width;H=r.height;canvas.width=W*dpr;canvas.height=H*dpr;cursorLayer.width=W*dpr;cursorLayer.height=H*dpr;ctx.setTransform(dpr,0,0,dpr,0,0);cursorCtx.setTransform(dpr,0,0,dpr,0,0);draw();updateCursor()}
+window.addEventListener('resize',resize);
+function syncPropertyUnitToShift(pressed){
+ if($('sizeUnit')){const unit=pressed?'regions':'studs';if($('sizeUnit').value!==unit){$('sizeUnit').value=unit;syncSizeInput();}}
+}
+window.addEventListener('keydown',e=>{if(e.key==='Shift'&&!regionView){regionView=true;syncPropertyUnitToShift(true);updateCursor();draw()}});
+window.addEventListener('keyup',e=>{if(e.key==='Shift'&&regionView){regionView=false;syncPropertyUnitToShift(false);updateCursor();draw()}});
+window.addEventListener('blur',()=>{if(regionView){regionView=false;syncPropertyUnitToShift(false);updateCursor();draw()}});
+function worldToScreen(x,z){return {x:ox+x*scale,y:oy+z*scale}}
+function screenToWorld(x,y){return {x:(x-ox)/scale,z:(y-oy)/scale}}
+function nice(n){return String(Math.round(n))}
+function snapToCoordinate(n){return Math.round(n)}
+function snapToRegion(n){return Math.round(n/STEP)*STEP}
+function snapWorld(w,regions=false){return {x:regions?snapToRegion(w.x):snapToCoordinate(w.x),z:regions?snapToRegion(w.z):snapToCoordinate(w.z)}}
+function updateCursor(){
+ const snapped=snapWorld(screenToWorld(pointer.x,pointer.y),regionView);
+ $('cursorX').textContent='X: '+(regionView?Math.round(snapped.x/STEP):snapped.x);
+ $('cursorZ').textContent='Z: '+(regionView?Math.round(snapped.z/STEP):snapped.z);
+ $('coordinateMode').textContent=regionView?'Regiones (Shift)':'Coordenadas (studs)';
+ const pos=worldToScreen(snapped.x,snapped.z);
+ // Clear only the previous crosshair; this keeps pointer feedback cheap.
+ if(cursorLast)cursorCtx.clearRect(cursorLast.x-10,cursorLast.y-10,20,20);
+ cursorLast=pos;
+ cursorCtx.strokeStyle=regionView?'#087eae':'#657586';
+ cursorCtx.lineWidth=1.25;
+ cursorCtx.beginPath();
+ cursorCtx.moveTo(pos.x-7,pos.y);cursorCtx.lineTo(pos.x+7,pos.y);
+ cursorCtx.moveTo(pos.x,pos.y-7);cursorCtx.lineTo(pos.x,pos.y+7);
+ cursorCtx.stroke();
+}
+let drawPending=false;
+function draw(){if(drawPending)return;drawPending=true;requestAnimationFrame(()=>{drawPending=false;drawNow()})}
+function drawNow(){
+ ctx.clearRect(0,0,W,H);ctx.fillStyle='#f7f9fb';ctx.fillRect(0,0,W,H);
+ // Grid: one division/region = 64 studs. At distant zoom levels, thin out
+ // both grid lines and labels so they remain legible instead of overlapping.
+ const spacing=STEP*scale;
+ if(spacing>0.0001){
+  const left=-ox/scale,right=(W-ox)/scale,top=-oy/scale,bottom=(H-oy)/scale;
+  const sx=Math.floor(left/STEP),ex=Math.ceil(right/STEP),sz=Math.floor(top/STEP),ez=Math.ceil(bottom/STEP);
+  const lineEvery=Math.max(1,Math.ceil(18/spacing));
+  const labelEvery=Math.max(lineEvery,Math.ceil(82/spacing));
+  const firstX=Math.ceil(sx/lineEvery)*lineEvery,lastX=Math.floor(ex/lineEvery)*lineEvery;
+  const firstZ=Math.ceil(sz/lineEvery)*lineEvery,lastZ=Math.floor(ez/lineEvery)*lineEvery;
+  const labelStartX=Math.ceil(sx/labelEvery)*labelEvery,labelEndX=Math.floor(ex/labelEvery)*labelEvery;
+  const labelStartZ=Math.ceil(sz/labelEvery)*labelEvery,labelEndZ=Math.floor(ez/labelEvery)*labelEvery;
+  // Draw ordinary grid lines first, then stronger reference lines exactly
+  // where the side labels are placed.
+  ctx.beginPath();ctx.lineWidth=0.9;ctx.strokeStyle='#e8edf2';
+  for(let i=firstX;i<=lastX;i+=lineEvery){if(i%labelEvery!==0){let px=ox+i*STEP*scale;ctx.moveTo(px,0);ctx.lineTo(px,H)}}
+  for(let j=firstZ;j<=lastZ;j+=lineEvery){if(j%labelEvery!==0){let py=oy+j*STEP*scale;ctx.moveTo(0,py);ctx.lineTo(W,py)}}
+  ctx.stroke();
+  ctx.beginPath();ctx.lineWidth=1.25;ctx.strokeStyle='#c2ccd6';
+  for(let i=labelStartX;i<=labelEndX;i+=labelEvery){let px=ox+i*STEP*scale;ctx.moveTo(px,0);ctx.lineTo(px,H)}
+  for(let j=labelStartZ;j<=labelEndZ;j+=labelEvery){let py=oy+j*STEP*scale;ctx.moveTo(0,py);ctx.lineTo(W,py)}
+  ctx.stroke();
+  ctx.font='500 11px system-ui';ctx.fillStyle='#657586';
+  for(let i=labelStartX;i<=labelEndX;i+=labelEvery){let px=ox+i*STEP*scale;if(i!==0&&px>3&&px<W-34){const label=String(regionView?i:i*STEP);ctx.fillStyle='rgba(247,249,251,.92)';ctx.fillRect(px+1,1,ctx.measureText(label).width+6,16);ctx.fillStyle='#657586';ctx.fillText(label,px+4,13)}}
+  for(let j=labelStartZ;j<=labelEndZ;j+=labelEvery){let py=oy+j*STEP*scale;if(j!==0&&py>15&&py<H-3){const label=String(regionView?j:j*STEP);ctx.fillStyle='rgba(247,249,251,.92)';ctx.fillRect(1,py-15,ctx.measureText(label).width+7,16);ctx.fillStyle='#657586';ctx.fillText(label,4,py-3)}}
+ }
+ // axes
+ ctx.lineWidth=1.7;ctx.strokeStyle='#82909d';ctx.beginPath();
+ if(oy>=0&&oy<=H){ctx.moveTo(0,oy);ctx.lineTo(W,oy)}
+ if(ox>=0&&ox<=W){ctx.moveTo(ox,0);ctx.lineTo(ox,H)}
+ ctx.stroke();
+ ctx.font='12px system-ui';
+ // Direction tags live in padded positions away from the origin's zero label.
+ const clamp=(v,min,max)=>Math.max(min,Math.min(max,v));
+ if(oy>=0&&oy<=H){
+  const tagY=clamp(oy-9,18,H-5);ctx.fillStyle='rgba(247,249,251,.94)';
+  ctx.fillRect(W-61,tagY-14,58,17);ctx.fillRect(5,tagY-14,52,17);
+  ctx.fillStyle='#356b91';ctx.fillText('X + →',W-57,tagY-2);ctx.fillText('X − ←',9,tagY-2);
+ }
+ if(ox>=0&&ox<=W){
+  const tagX=clamp(ox+8,4,W-61);ctx.fillStyle='rgba(247,249,251,.94)';
+  ctx.fillRect(tagX,4,54,17);ctx.fillRect(tagX,H-21,54,17);
+  ctx.fillStyle='#27835f';ctx.fillText('Z − ↑',tagX+3,17);ctx.fillText('Z + ↓',tagX+3,H-8);
+ }
+ // A single origin marker replaces the two edge labels that used to collide.
+ if(ox>=0&&ox<=W&&oy>=0&&oy<=H){ctx.font='600 11px system-ui';ctx.fillStyle='rgba(247,249,251,.96)';ctx.fillRect(ox+5,oy-19,17,16);ctx.fillStyle='#34495a';ctx.fillText('0',ox+9,oy-7);}
+ // islands
+ for(const island of islands){
+  const p=worldToScreen(island.x,island.z),r=Math.max(4,island.r*scale);
+  const color=island.color||'#5796d1';
+  ctx.beginPath();ctx.arc(p.x,p.y,r,0,Math.PI*2);ctx.fillStyle=hexToRgba(color,island===selected?.34:.24);ctx.fill();ctx.strokeStyle=island===selected?'#087eae':color;ctx.lineWidth=island===selected?2.5:1.5;ctx.stroke();
+  ctx.fillStyle='#263746';ctx.font='12px system-ui';ctx.textAlign='center';ctx.fillText(island.name||'Isla',p.x,p.y+r+15);
+  if(island===selected){
+   // Center handle: the only draggable point for moving an island.
+   ctx.beginPath();ctx.arc(p.x,p.y,7,0,Math.PI*2);ctx.fillStyle='#087eae';ctx.fill();ctx.strokeStyle='#fff';ctx.lineWidth=2;ctx.stroke();
+   ctx.beginPath();ctx.arc(p.x+r,p.y,8,0,Math.PI*2);ctx.fillStyle='#087eae';ctx.fill();ctx.strokeStyle='#fff';ctx.lineWidth=2;ctx.stroke();
+  }
+ }
+ ctx.textAlign='start';
+}
+function hexToRgba(hex,alpha){const h=String(hex||'#5796d1').replace('#','');const n=parseInt(h.length===3?h.split('').map(c=>c+c).join(''):h,16);return `rgba(${(n>>16)&255},${(n>>8)&255},${n&255},${alpha})`}
+function setMode(m){mode=m;$('selectBtn').classList.toggle('active',m==='select');$('circleBtn').classList.toggle('active',m==='circle');canvas.style.cursor='none';wrap.style.cursor='none'}
+$('selectBtn').onclick=()=>setMode('select');$('circleBtn').onclick=()=>setMode('circle');
+$('deleteBtn').onclick=()=>{if(selected){islands=islands.filter(i=>i!==selected);selected=null;showEditor();draw();scheduleSave()}};
+$('fitBtn').onclick=()=>{scale=1;ox=W/2;oy=H/2;updateCursor();draw()};
+function sizeDisplayValue(){
+ if(!selected)return '';
+ const measure=$('sizeMeasure').value,unit=$('sizeUnit').value;
+ let value=measure==='diameter'?selected.r*2:selected.r;
+ if(unit==='regions')value/=STEP;
+ return Number.isInteger(value)?String(value):String(Number(value.toFixed(2)));
+}
+function syncSizeInput(){if(selected)$('sizeValue').value=sizeDisplayValue()}
+function showEditor(){
+ const active=!!selected;
+ document.querySelector('.layout').classList.toggle('has-selection',active);
+ $('emptyProperties').hidden=true;$('propertyFields').hidden=!active;
+ if(!active)return;
+ $('islandName').value=selected.name||'';$('islandColor').value=selected.color||'#5796d1';syncSizeInput();
+}
+function applySizeInput(){
+ if(!selected)return;let value=Number($('sizeValue').value);
+ if(!Number.isFinite(value)||value<=0)return;
+ if($('sizeUnit').value==='regions')value*=STEP;
+ if($('sizeMeasure').value==='diameter')value/=2;
+ selected.r=Math.max(1,Math.round(value));$('sizeValue').value=sizeDisplayValue();draw();scheduleSave();
+}
+$('islandName').addEventListener('input',()=>{if(selected){selected.name=$('islandName').value;draw();scheduleSave()}});
+$('islandColor').addEventListener('input',()=>{if(selected){selected.color=$('islandColor').value;draw();scheduleSave()}});
+$('sizeMeasure').addEventListener('change',syncSizeInput);$('sizeUnit').addEventListener('change',syncSizeInput);
+$('sizeValue').addEventListener('change',applySizeInput);$('sizeValue').addEventListener('keydown',e=>{if(e.key==='Enter'){applySizeInput();$('sizeValue').blur()}});
+function selectAt(x,y){
+ for(let i=islands.length-1;i>=0;i--){const a=islands[i],p=worldToScreen(a.x,a.z),r=Math.max(4,a.r*scale);
+  if(Math.hypot(x-p.x,y-p.y)<=r+12)return a;
+ }return null;
+}
+canvas.addEventListener('pointerdown',e=>{
+ const r=wrap.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top;pointer={x,y};
+ if(mode==='circle'&&isAdmin()){const w=snapWorld(screenToWorld(x,y),e.shiftKey);const a={name:'Isla '+(islands.length+1),color:'#5796d1',x:w.x,z:w.z,r:24};islands.push(a);selected=a;setMode('select');showEditor();draw();scheduleSave();canvas.setPointerCapture(e.pointerId);return}
+ const hit=selectAt(x,y);
+ if(hit){
+  selected=hit;const p=worldToScreen(hit.x,hit.z),rad=Math.max(4,hit.r*scale);
+  const resizeHandle=Math.hypot(x-(p.x+rad),y-p.y)<18;
+  const centerHandle=Math.hypot(x-p.x,y-p.y)<13;
+  if(resizeHandle&&isAdmin())drag={type:'resize',startX:x,startY:y,origX:hit.x,origZ:hit.z,origR:hit.r};
+  else if(centerHandle&&isAdmin())drag={type:'move',startX:x,startY:y,origX:hit.x,origZ:hit.z,origR:hit.r};
+  else drag=null; // Selecting the island's body never starts a move.
+  showEditor();
+ }else{selected=null;drag={type:'pan',startX:x,startY:y,origX:ox,origY:oy};showEditor()}
+ canvas.setPointerCapture(e.pointerId);draw();
+});
+canvas.addEventListener('pointermove',e=>{
+ const evs=e.getCoalescedEvents?e.getCoalescedEvents():[];
+ const point=evs.length?evs[evs.length-1]:e;
+ const r=wrap.getBoundingClientRect(),x=point.clientX-r.left,y=point.clientY-r.top;
+ pointer={x,y};
+ if(drag){
+  if(drag.type==='pan'){ox=drag.origX+(x-drag.startX);oy=drag.origY+(y-drag.startY)}
+  if(drag.type==='move'&&selected&&isAdmin()){const wx=drag.origX+(x-drag.startX)/scale,wz=drag.origZ+(y-drag.startY)/scale;selected.x=e.shiftKey?snapToRegion(wx):Math.round(wx);selected.z=e.shiftKey?snapToRegion(wz):Math.round(wz);showEditor()}
+  if(drag.type==='resize'&&selected&&isAdmin()){const p=worldToScreen(selected.x,selected.z);const raw=Math.max(1,Math.round(Math.hypot(x-p.x,y-p.y)/scale));selected.r=e.shiftKey?Math.max(STEP,snapToRegion(raw)):raw;syncSizeInput();scheduleSave()}
+  draw();
+ }
+ // Update the snapped cursor immediately. Hovering no longer redraws the full map.
+ updateCursor();
+});
+canvas.addEventListener('pointerleave',()=>{if(!drag){cursorCtx.clearRect(0,0,W,H);cursorLast=null}});
+canvas.addEventListener('pointerenter',()=>updateCursor());
+// Raw pointer updates arrive before the browser's coalesced paint cadence on
+// supported devices; use them for hover only, leaving drag logic in pointermove.
+if('onpointerrawupdate' in canvas){canvas.addEventListener('pointerrawupdate',e=>{if(drag)return;const r=wrap.getBoundingClientRect();pointer={x:e.clientX-r.left,y:e.clientY-r.top};updateCursor();});}
+canvas.addEventListener('pointerup',()=>{if(drag&&(drag.type==='move'||drag.type==='resize'))scheduleSave();drag=null});
+canvas.addEventListener('wheel',e=>{
+ e.preventDefault();const r=canvas.getBoundingClientRect(),mx=e.clientX-r.left,my=e.clientY-r.top;
+ const before=screenToWorld(mx,my);scale=Math.max(.001,Math.min(8,scale*(e.deltaY<0?1.12:1/1.12)));ox=mx-before.x*scale;oy=my-before.z*scale;
+ // Rebase an active drag after zooming so its next pointer event cannot
+ // restore the pre-zoom view origin or move an island unexpectedly.
+ pointer={x:mx,y:my};
+ if(drag?.type==='pan'){
+  // Zooming while panning cancels the pan gesture; the next pointer movement
+  // must not resume the old drag or shift the view unexpectedly.
+  drag=null;
+ }else if(drag&&selected){
+  // Keep an active island move/resize anchored to its current state after zoom.
+  drag.startX=mx;drag.startY=my;
+  drag.origX=selected.x;drag.origZ=selected.z;drag.origR=selected.r;
+ }
+ updateCursor();draw();
+},{passive:false});
+$('saveBtn').onclick=()=>{
+ const data={format:'IslandMapper',version:1,gridSize:64,regionSize:64,coordinateSystem:'Roblox X right-positive, Z down-positive (forward is negative)',islands};
+ const blob=new Blob([JSON.stringify(data,null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='mi-mapa-de-islas.json';a.click();URL.revokeObjectURL(url);
+};
+$('loadFile').onchange=async e=>{
+ const f=e.target.files[0];if(!f)return;try{const data=JSON.parse(await f.text());if(!Array.isArray(data.islands))throw Error('Formato inválido');islands=data.islands.map(a=>({name:String(a.name||'Isla'),color:/^#[0-9a-f]{6}$/i.test(a.color||'')?a.color:'#5796d1',x:Math.round(Number(a.x)||0),z:Math.round(Number(a.z)||0),r:Math.max(1,Math.round(Number(a.r)||24))}));selected=null;showEditor();$('fitBtn').click();scheduleSave()}catch(err){alert('No se pudo importar ese mapa. Comprobá que sea un archivo exportado por Island Mapper.')}e.target.value='';
+};
+$('authBtn').onclick=async()=>{
+ if(isAdmin()){await db.auth.signOut();session=null;updatePermissions();setStatus('Sesión cerrada');return}
+ $('authPanel').classList.toggle('open');$('loginError').textContent='';
+};
+$('cancelLoginBtn').onclick=()=>$('authPanel').classList.remove('open');
+$('loginBtn').onclick=async()=>{
+ if(!db){$('loginError').textContent='No se pudo conectar con el servicio.';return}
+ const email=$('loginEmail').value.trim(),password=$('loginPassword').value;
+ const {data,error}=await db.auth.signInWithPassword({email,password});
+ if(error){$('loginError').textContent='Error de conexión o autenticación: '+(error.message||'revisá correo y contraseña');console.error('Supabase login:',error);return}
+ session=data.session;$('authPanel').classList.remove('open');$('loginPassword').value='';updatePermissions();await loadRemoteMap();
+};
+// Cliente REST/Auth mínimo: evita depender de una biblioteca externa CDN.
+function createRestClient(url,key){
+ const storageKey='island-mapper-auth-'+url;
+ let current=null, listener=null;
+ try{current=JSON.parse(localStorage.getItem(storageKey)||'null')}catch{}
+ const headers=(token)=>({'apikey':key,'Authorization':'Bearer '+(token||key),'Content-Type':'application/json'});
+ async function request(path,options={}){
+  let response;
+  try{response=await fetch(url+path,{...options,headers:{...headers(current?.access_token),...(options.headers||{})}})}
+  catch(e){return {data:null,error:{message:'No se pudo contactar el proyecto Supabase. Revisá tu conexión y la URL.'}}}
+  let body=null;try{body=await response.json()}catch{}
+  if(!response.ok)return {data:null,error:{message:body?.msg||body?.message||body?.error_description||body?.error||('HTTP '+response.status),status:response.status}}
+  return {data:body,error:null};
+ }
+ function setSession(s,event){current=s;try{if(s)localStorage.setItem(storageKey,JSON.stringify(s));else localStorage.removeItem(storageKey)}catch{};if(listener)listener(event,s)}
+ const auth={
+  async getSession(){return {data:{session:current},error:null}},
+  onAuthStateChange(fn){listener=fn;return {data:{subscription:{unsubscribe(){if(listener===fn)listener=null}}}}},
+  async signInWithPassword({email,password}){const r=await request('/auth/v1/token?grant_type=password',{method:'POST',body:JSON.stringify({email,password})});if(r.error)return r;setSession(r.data,'SIGNED_IN');return {data:{session:r.data,user:r.data.user},error:null}},
+  async signOut(){const r=current?.access_token?await request('/auth/v1/logout',{method:'POST'}):{error:null};if(!r.error)setSession(null,'SIGNED_OUT');return r}
+ };
+ return {auth,from(table){let action='select',fields='*',payload=null,filter='';const q={select(v){action='select';fields=v||'*';return q},update(v){action='update';payload=v;return q},eq(k,v){filter+=(filter?'&':(action==='select'?'&':'?'))+encodeURIComponent(k)+'=eq.'+encodeURIComponent(v);return q},async single(){return q.execute(true)},then(resolve,reject){return q.execute(false).then(resolve,reject)},async execute(single){const path='/rest/v1/'+encodeURIComponent(table)+(action==='select'?'?select='+encodeURIComponent(fields):'')+filter;const r=await request(path,{method:action==='select'?'GET':'PATCH',headers:action==='update'?{'Prefer':'return=representation'}:{},body:action==='update'?JSON.stringify(payload):undefined});if(r.error)return r;let data=r.data;if(single&&Array.isArray(data))data=data[0]||null;return {data,error:null}}};return q}}
+ }
+ db=createRestClient(SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY);
+ db.auth.onAuthStateChange((_event,newSession)=>{session=newSession;updatePermissions();});
+updatePermissions();
+ox=wrap.clientWidth/2;oy=wrap.clientHeight/2;resize();
+if(db)refreshAuth();
+})();
+</script>
+</body>
+</html>
