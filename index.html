@@ -351,10 +351,20 @@ $('islandName').addEventListener('input',()=>{if(selected){selected.name=$('isla
 $('islandColor').addEventListener('input',()=>{if(selected){selected.color=$('islandColor').value;draw();scheduleSave()}});
 $('sizeMeasure').addEventListener('change',syncSizeInput);
 $('sizeValue').addEventListener('change',applySizeInput);$('sizeValue').addEventListener('keydown',e=>{if(e.key==='Enter'){applySizeInput();$('sizeValue').blur()}});
+let selectionCycle={x:0,y:0,items:[],index:-1};
 function selectAt(x,y){
+ const hits=[];
  for(let i=islands.length-1;i>=0;i--){const a=islands[i],p=worldToScreen(a.x,a.z),r=Math.max(4,a.r*scale);
-  if(Math.hypot(x-p.x,y-p.y)<=r+12)return a;
- }return null;
+  if(Math.hypot(x-p.x,y-p.y)<=r+12)hits.push(a);
+ }
+ if(!hits.length){selectionCycle={x,y,items:[],index:-1};return null;}
+ // Repeated clicks at the same spot cycle through every island under the pointer,
+ // including islands completely covered by larger ones.
+ const sameSpot=Math.hypot(x-selectionCycle.x,y-selectionCycle.y)<=8;
+ const sameItems=hits.length===selectionCycle.items.length&&hits.every((a,i)=>a===selectionCycle.items[i]);
+ selectionCycle.index=sameSpot&&sameItems?(selectionCycle.index+1)%hits.length:0;
+ selectionCycle.x=x;selectionCycle.y=y;selectionCycle.items=hits;
+ return hits[selectionCycle.index];
 }
 canvas.addEventListener('pointerdown',e=>{
  const r=wrap.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top;pointer={x,y};
