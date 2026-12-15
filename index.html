@@ -244,7 +244,15 @@ function drawNow(){
  for(const island of islands){
   const p=worldToScreen(island.x,island.z),r=Math.max(4,island.r*scale);
   const color=island.color||'#5796d1';
-  ctx.beginPath();ctx.arc(p.x,p.y,r,0,Math.PI*2);ctx.fillStyle=hexToRgba(color,island===selected?.34:.24);ctx.fill();ctx.strokeStyle=color;ctx.lineWidth=island===selected?2.5:1.5;ctx.stroke();
+  ctx.beginPath();ctx.arc(p.x,p.y,r,0,Math.PI*2);ctx.fillStyle=hexToRgba(color,island===selected?.34:.24);ctx.fill();
+  // Keep the island's colored outline, then add a 1px theme-aware ring strictly outside it.
+  const islandLineWidth=island===selected?2.5:1.5;
+  ctx.strokeStyle=color;ctx.lineWidth=islandLineWidth;ctx.stroke();
+  const outerEdge=r+islandLineWidth/2;
+  ctx.beginPath();
+  ctx.arc(p.x,p.y,outerEdge+1,0,Math.PI*2);
+  ctx.arc(p.x,p.y,outerEdge,0,Math.PI*2,true);
+  ctx.fillStyle=gridDark?'#ffffff':'#000000';ctx.fill('evenodd');
   if(island===selected)drawIslandCallout(island,p,r);
  }
  ctx.textAlign='start';
@@ -427,24 +435,72 @@ window.addEventListener('keydown',e=>{
  }
 });
 // Cliente REST/Auth mínimo: evita depender de una biblioteca externa CDN.
+// Mantiene la sesión en localStorage y renueva el JWT usando refresh_token.
 function createRestClient(url,key){
  const storageKey='island-mapper-auth-'+url;
- let current=null, listener=null;
+ let current=null, listener=null, refreshPromise=null;
  try{current=JSON.parse(localStorage.getItem(storageKey)||'null')}catch{}
- const headers=(token)=>({'apikey':key,'Authorization':'Bearer '+(token||key),'Content-Type':'application/json'});
- async function request(path,options={}){
-  let response;
-  try{response=await fetch(url+path,{...options,headers:{...headers(current?.access_token),...(options.headers||{})}})}
-  catch(e){return {data:null,error:{message:'No se pudo contactar el proyecto Supabase. Revisá tu conexión y la URL.'}}}
+ function tokenExpiry(sessionValue){
+  if(Number.isFinite(Number(sessionValue?.expires_at))&&Number(sessionValue.expires_at)>0)return Number(sessionValue.expires_at);
+  try{
+   const part=String(sessionValue?.access_token||'').split('.')[1];
+   if(!part)return 0;
+   const normalized=part.replace(/-/g,'+').replace(/_/g,'/');
+   const payload=JSON.parse(atob(normalized.padEnd(Math.ceil(normalized.length/4)*4,'=')));
+   return Number(payload.exp)||0;
+  }catch{return 0}
+ }
+ function headers(token){return {'apikey':key,'Authorization':'Bearer '+(token||key),'Content-Type':'application/json'}}
+ function setSession(s,event){
+  if(s&&(!s.expires_at||!Number.isFinite(Number(s.expires_at))))s.expires_at=Math.floor(Date.now()/1000)+Number(s.expires_in||3600);
+  current=s;
+  try{if(s)localStorage.setItem(storageKey,JSON.stringify(s));else localStorage.removeItem(storageKey)}catch{}
+  if(listener)listener(event,s);
+ }
+ async function refreshSession(){
+  if(!current?.refresh_token)return {data:null,error:{message:'La sesión expiró y no hay un refresh token disponible.'}};
+  if(refreshPromise)return refreshPromise;
+  const refreshToken=current.refresh_token;
+  refreshPromise=(async()=>{
+   try{
+    const response=await fetch(url+'/auth/v1/token?grant_type=refresh_token',{method:'POST',headers:{'apikey':key,'Content-Type':'application/json'},body:JSON.stringify({refresh_token:refreshToken})});
+    let body=null;try{body=await response.json()}catch{}
+    if(!response.ok)return {data:null,error:{message:body?.msg||body?.message||body?.error_description||body?.error||('HTTP '+response.status),status:response.status}};
+    const next={...body,expires_at:Number(body?.expires_at)||Math.floor(Date.now()/1000)+Number(body?.expires_in||3600)};
+    setSession(next,'TOKEN_REFRESHED');
+    return {data:{session:next},error:null};
+   }catch(e){return {data:null,error:{message:'No se pudo renovar la sesión de Supabase. Revisá tu conexión.'}}}
+  })().finally(()=>{refreshPromise=null});
+  return refreshPromise;
+ }
+ async function request(path,options={},allowRetry=true){
+  // Refresh shortly before expiration to avoid losing an automatic save.
+  if(current?.refresh_token){
+   const expiry=tokenExpiry(current);
+   if(expiry&&expiry<=Math.floor(Date.now()/1000)+60)await refreshSession();
+  }
+  const send=async()=>{
+   try{return await fetch(url+path,{...options,headers:{...headers(current?.access_token),...(options.headers||{})}})}
+   catch(e){return null}
+  };
+  let response=await send();
+  if(!response)return {data:null,error:{message:'No se pudo contactar el proyecto Supabase. Revisá tu conexión y la URL.'}};
   let body=null;try{body=await response.json()}catch{}
-  if(!response.ok)return {data:null,error:{message:body?.msg||body?.message||body?.error_description||body?.error||('HTTP '+response.status),status:response.status}}
+  const jwtExpired=response.status===401&&(body?.code==='PGRST303'||/jwt expired|expired jwt|invalid jwt/i.test(String(body?.message||body?.msg||body?.error_description||'')));
+  if(!response.ok&&allowRetry&&jwtExpired&&current?.refresh_token){
+   const refreshed=await refreshSession();
+   if(!refreshed.error){response=await send();if(!response)return {data:null,error:{message:'No se pudo contactar el proyecto Supabase. Revisá tu conexión y la URL.'}};body=null;try{body=await response.json()}catch{}}
+  }
+  if(!response.ok)return {data:null,error:{message:body?.msg||body?.message||body?.error_description||body?.error||('HTTP '+response.status),status:response.status,code:body?.code}};
   return {data:body,error:null};
  }
- function setSession(s,event){current=s;try{if(s)localStorage.setItem(storageKey,JSON.stringify(s));else localStorage.removeItem(storageKey)}catch{};if(listener)listener(event,s)}
  const auth={
-  async getSession(){return {data:{session:current},error:null}},
+  async getSession(){
+   if(current?.refresh_token){const expiry=tokenExpiry(current);if(expiry&&expiry<=Math.floor(Date.now()/1000)+60)await refreshSession();}
+   return {data:{session:current},error:null};
+  },
   onAuthStateChange(fn){listener=fn;return {data:{subscription:{unsubscribe(){if(listener===fn)listener=null}}}}},
-  async signInWithPassword({email,password}){const r=await request('/auth/v1/token?grant_type=password',{method:'POST',body:JSON.stringify({email,password})});if(r.error)return r;setSession(r.data,'SIGNED_IN');return {data:{session:r.data,user:r.data.user},error:null}},
+  async signInWithPassword({email,password}){const r=await request('/auth/v1/token?grant_type=password',{method:'POST',body:JSON.stringify({email,password})},false);if(r.error)return r;setSession({...r.data,expires_at:Number(r.data?.expires_at)||Math.floor(Date.now()/1000)+Number(r.data?.expires_in||3600)},'SIGNED_IN');return {data:{session:current,user:current.user},error:null}},
   async signOut(){const r=current?.access_token?await request('/auth/v1/logout',{method:'POST'}):{error:null};if(!r.error)setSession(null,'SIGNED_OUT');return r}
  };
  return {auth,from(table){let action='select',fields='*',payload=null,filter='';const q={select(v){action='select';fields=v||'*';return q},update(v){action='update';payload=v;return q},eq(k,v){filter+=(filter?'&':(action==='select'?'&':'?'))+encodeURIComponent(k)+'=eq.'+encodeURIComponent(v);return q},async single(){return q.execute(true)},then(resolve,reject){return q.execute(false).then(resolve,reject)},async execute(single){const path='/rest/v1/'+encodeURIComponent(table)+(action==='select'?'?select='+encodeURIComponent(fields):'')+filter;const r=await request(path,{method:action==='select'?'GET':'PATCH',headers:action==='update'?{'Prefer':'return=representation'}:{},body:action==='update'?JSON.stringify(payload):undefined});if(r.error)return r;let data=r.data;if(single&&Array.isArray(data))data=data[0]||null;return {data,error:null}}};return q}}
