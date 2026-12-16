@@ -169,11 +169,14 @@ function screenToWorld(x,y){return {x:(x-ox)/scale,z:(y-oy)/scale}}
 function nice(n){return String(Math.round(n))}
 function snapToCoordinate(n){return Math.round(n)}
 function snapToRegion(n){return Math.round(n/STEP)*STEP}
+function getRegionIndex(n){return Math.floor(n/STEP)}
 function snapWorld(w,regions=false){return {x:regions?snapToRegion(w.x):snapToCoordinate(w.x),z:regions?snapToRegion(w.z):snapToCoordinate(w.z)}}
 function updateCursor(){
- const snapped=snapWorld(screenToWorld(pointer.x,pointer.y),regionView);
- $('cursorX').textContent='X: '+(regionView?Math.round(snapped.x/STEP):snapped.x);
- $('cursorZ').textContent='Z: '+(regionView?Math.round(snapped.z/STEP):snapped.z);
+ const world=screenToWorld(pointer.x,pointer.y);
+ const snapped=snapWorld(world,regionView);
+ // Region labels describe the cell under the pointer, not the nearest snapped grid line.
+ $('cursorX').textContent='X: '+(regionView?getRegionIndex(world.x):snapped.x);
+ $('cursorZ').textContent='Z: '+(regionView?getRegionIndex(world.z):snapped.z);
  $('coordinateMode').textContent=regionView?'Regions':'Coordinates';
  const pos=worldToScreen(snapped.x,snapped.z);
  // Clear only the previous crosshair; this keeps pointer feedback cheap.
@@ -196,29 +199,37 @@ function draw(){if(drawPending)return;drawPending=true;requestAnimationFrame(()=
 function drawNow(){
  const palette=gridDark?{bg:'#171d25',minor:'#2b3541',major:'#465565',label:'#c0ccd8',labelBg:'rgba(23,29,37,.94)',axis:'#8193a5',tagBg:'rgba(23,29,37,.96)',x:'#ffffff',z:'#ffffff',zero:'#d4dee8',zeroBg:'rgba(23,29,37,.97)'}:{bg:'#f7f9fb',minor:'#e8edf2',major:'#c2ccd6',label:'#657586',labelBg:'rgba(247,249,251,.92)',axis:'#82909d',tagBg:'rgba(247,249,251,.94)',x:'#000000',z:'#000000',zero:'#34495a',zeroBg:'rgba(247,249,251,.96)'};
  ctx.clearRect(0,0,W,H);ctx.fillStyle=palette.bg;ctx.fillRect(0,0,W,H);
- // Coordinates mode uses 1-stud divisions; Regions mode uses 64-stud divisions.
+ // Adaptive grid: every level uses one shared world-space interval.
+ // The 1-2-5 progression keeps spacing readable without accumulating drift.
  const gridStep=regionView?STEP:1;
- const spacing=gridStep*scale;
- if(spacing>0.0001){
+ const niceGridInterval=target=>{
+  if(!Number.isFinite(target)||target<=1)return 1;
+  const power=Math.pow(10,Math.floor(Math.log10(target)));
+  const fraction=target/power;
+  return (fraction<=1?1:fraction<=2?2:fraction<=5?5:10)*power;
+ };
+ const targetMinorPixels=24;
+ const minorEvery=niceGridInterval(targetMinorPixels/(gridStep*scale));
+ const majorEvery=minorEvery*5;
+ const minorSpacing=minorEvery*gridStep*scale;
+ if(minorSpacing>0.0001){
   const left=-ox/scale,right=(W-ox)/scale,top=-oy/scale,bottom=(H-oy)/scale;
   const sx=Math.floor(left/gridStep),ex=Math.ceil(right/gridStep),sz=Math.floor(top/gridStep),ez=Math.ceil(bottom/gridStep);
-  const lineEvery=Math.max(1,Math.ceil(18/spacing));
-  const labelEvery=Math.max(lineEvery,Math.ceil(82/spacing));
-  const firstX=Math.ceil(sx/lineEvery)*lineEvery,lastX=Math.floor(ex/lineEvery)*lineEvery;
-  const firstZ=Math.ceil(sz/lineEvery)*lineEvery,lastZ=Math.floor(ez/lineEvery)*lineEvery;
-  const labelStartX=Math.ceil(sx/labelEvery)*labelEvery,labelEndX=Math.floor(ex/labelEvery)*labelEvery;
-  const labelStartZ=Math.ceil(sz/labelEvery)*labelEvery,labelEndZ=Math.floor(ez/labelEvery)*labelEvery;
+  const firstX=Math.ceil(sx/minorEvery)*minorEvery,lastX=Math.floor(ex/minorEvery)*minorEvery;
+  const firstZ=Math.ceil(sz/minorEvery)*minorEvery,lastZ=Math.floor(ez/minorEvery)*minorEvery;
+  const majorStartX=Math.ceil(sx/majorEvery)*majorEvery,majorEndX=Math.floor(ex/majorEvery)*majorEvery;
+  const majorStartZ=Math.ceil(sz/majorEvery)*majorEvery,majorEndZ=Math.floor(ez/majorEvery)*majorEvery;
   ctx.beginPath();ctx.lineWidth=0.9;ctx.strokeStyle=palette.minor;
-  for(let i=firstX;i<=lastX;i+=lineEvery){if(i%labelEvery!==0){let px=ox+i*gridStep*scale;ctx.moveTo(px,0);ctx.lineTo(px,H)}}
-  for(let j=firstZ;j<=lastZ;j+=lineEvery){if(j%labelEvery!==0){let py=oy+j*gridStep*scale;ctx.moveTo(0,py);ctx.lineTo(W,py)}}
+  for(let i=firstX;i<=lastX;i+=minorEvery){if(i%majorEvery!==0){const px=ox+i*gridStep*scale;ctx.moveTo(px,0);ctx.lineTo(px,H)}}
+  for(let j=firstZ;j<=lastZ;j+=minorEvery){if(j%majorEvery!==0){const py=oy+j*gridStep*scale;ctx.moveTo(0,py);ctx.lineTo(W,py)}}
   ctx.stroke();
   ctx.beginPath();ctx.lineWidth=1.25;ctx.strokeStyle=palette.major;
-  for(let i=labelStartX;i<=labelEndX;i+=labelEvery){let px=ox+i*gridStep*scale;ctx.moveTo(px,0);ctx.lineTo(px,H)}
-  for(let j=labelStartZ;j<=labelEndZ;j+=labelEvery){let py=oy+j*gridStep*scale;ctx.moveTo(0,py);ctx.lineTo(W,py)}
+  for(let i=majorStartX;i<=majorEndX;i+=majorEvery){const px=ox+i*gridStep*scale;ctx.moveTo(px,0);ctx.lineTo(px,H)}
+  for(let j=majorStartZ;j<=majorEndZ;j+=majorEvery){const py=oy+j*gridStep*scale;ctx.moveTo(0,py);ctx.lineTo(W,py)}
   ctx.stroke();
   ctx.font='500 11px system-ui';ctx.fillStyle=palette.label;
-  for(let i=labelStartX;i<=labelEndX;i+=labelEvery){let px=ox+i*gridStep*scale;if(i!==0&&px>3&&px<W-34){const label=String(i);ctx.fillStyle=palette.labelBg;ctx.fillRect(px+1,1,ctx.measureText(label).width+6,16);ctx.fillStyle=palette.label;ctx.fillText(label,px+4,13)}}
-  for(let j=labelStartZ;j<=labelEndZ;j+=labelEvery){let py=oy+j*gridStep*scale;if(j!==0&&py>15&&py<H-3){const label=String(j);ctx.fillStyle=palette.labelBg;ctx.fillRect(1,py-15,ctx.measureText(label).width+7,16);ctx.fillStyle=palette.label;ctx.fillText(label,4,py-3)}}
+  for(let i=majorStartX;i<=majorEndX;i+=majorEvery){const px=ox+i*gridStep*scale;if(i!==0&&px>3&&px<W-34){const label=String(i);ctx.fillStyle=palette.labelBg;ctx.fillRect(px+1,1,ctx.measureText(label).width+6,16);ctx.fillStyle=palette.label;ctx.fillText(label,px+4,13)}}
+  for(let j=majorStartZ;j<=majorEndZ;j+=majorEvery){const py=oy+j*gridStep*scale;if(j!==0&&py>15&&py<H-3){const label=String(j);ctx.fillStyle=palette.labelBg;ctx.fillRect(1,py-15,ctx.measureText(label).width+7,16);ctx.fillStyle=palette.label;ctx.fillText(label,4,py-3)}}
  }
  // axes
  ctx.lineWidth=1.7;ctx.strokeStyle=palette.axis;ctx.beginPath();
