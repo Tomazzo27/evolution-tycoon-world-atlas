@@ -82,7 +82,8 @@
     <h3>Island Properties</h3>
     <div id="emptyProperties" class="panel-empty">Select an island to edit its properties.</div>
     <div id="propertyFields" hidden>
-      <div class="field"><label for="islandName">Name</label><input id="islandName" type="text" maxlength="40" /></div>
+      <div class="field"><label for="islandName">Name</label><input id="islandName" type="text" maxlength="50" /></div>
+      <div class="field"><label for="islandDescription">Description</label><textarea id="islandDescription" maxlength="240" rows="3" style="width:100%;min-width:0;background:#171d25;color:#eef3f8;border:1px solid #4b5868;border-radius:5px;padding:7px;font:inherit;resize:vertical"></textarea></div>
       <div class="field"><label for="islandColor">Color</label><input id="islandColor" type="color" value="#5796d1" /></div>
       <div class="section-title">Size</div>
       <div class="field"><label for="sizeMeasure">Measurement</label><select id="sizeMeasure"><option value="radius">Radius</option><option value="diameter">Diameter</option></select></div>
@@ -126,7 +127,7 @@ function scheduleSave(){
  if(!isAdmin()||loadingRemote||!db)return;
  clearTimeout(saveTimer);
  saveTimer=setTimeout(async()=>{
-  const snapshot=islands.map(a=>({name:a.name||'Island',color:a.color||'#5796d1',x:Math.round(a.x),y:Math.round(a.y||0),z:Math.round(a.z),r:Math.max(1,Math.round(a.r))}));
+  const snapshot=islands.map(a=>({name:a.name||'Island',description:String(a.description||''),color:a.color||'#5796d1',x:Math.round(a.x),y:Math.round(a.y||0),z:Math.round(a.z),r:Math.max(1,Math.round(a.r))}));
   const {error}=await db.from('map_state').update({islands:snapshot,updated_at:new Date().toISOString()}).eq('id',1);
   if(error)console.error('Supabase save:',error);
  },650);
@@ -137,7 +138,7 @@ async function loadRemoteMap(){
  if(error){console.error('Supabase load:',error);await loadHelp();return}
  if(Array.isArray(data.islands)){
   loadingRemote=true;
-  islands=data.islands.map(a=>({name:String(a.name||'Island'),color:/^#[0-9a-f]{6}$/i.test(a.color||'')?a.color:'#5796d1',x:Math.round(Number(a.x)||0),y:Math.round(Number(a.y)||0),z:Math.round(Number(a.z)||0),r:Math.max(1,Math.round(Number(a.r)||24))}));
+  islands=data.islands.map(a=>({name:String(a.name||'Island'),description:String(a.description||''),color:/^#[0-9a-f]{6}$/i.test(a.color||'')?a.color:'#5796d1',x:Math.round(Number(a.x)||0),y:Math.round(Number(a.y)||0),z:Math.round(Number(a.z)||0),r:Math.max(1,Math.round(Number(a.r)||24))}));
   selected=null;calloutPlacement=null;showEditor();loadingRemote=false;fitAllIslands();draw();
  }
  await loadHelp();
@@ -195,31 +196,29 @@ function draw(){if(drawPending)return;drawPending=true;requestAnimationFrame(()=
 function drawNow(){
  const palette=gridDark?{bg:'#171d25',minor:'#2b3541',major:'#465565',label:'#c0ccd8',labelBg:'rgba(23,29,37,.94)',axis:'#8193a5',tagBg:'rgba(23,29,37,.96)',x:'#ffffff',z:'#ffffff',zero:'#d4dee8',zeroBg:'rgba(23,29,37,.97)'}:{bg:'#f7f9fb',minor:'#e8edf2',major:'#c2ccd6',label:'#657586',labelBg:'rgba(247,249,251,.92)',axis:'#82909d',tagBg:'rgba(247,249,251,.94)',x:'#000000',z:'#000000',zero:'#34495a',zeroBg:'rgba(247,249,251,.96)'};
  ctx.clearRect(0,0,W,H);ctx.fillStyle=palette.bg;ctx.fillRect(0,0,W,H);
- // Grid: one division/region = 64 studs. At distant zoom levels, thin out
- // both grid lines and labels so they remain legible instead of overlapping.
- const spacing=STEP*scale;
+ // Coordinates mode uses 1-stud divisions; Regions mode uses 64-stud divisions.
+ const gridStep=regionView?STEP:1;
+ const spacing=gridStep*scale;
  if(spacing>0.0001){
   const left=-ox/scale,right=(W-ox)/scale,top=-oy/scale,bottom=(H-oy)/scale;
-  const sx=Math.floor(left/STEP),ex=Math.ceil(right/STEP),sz=Math.floor(top/STEP),ez=Math.ceil(bottom/STEP);
+  const sx=Math.floor(left/gridStep),ex=Math.ceil(right/gridStep),sz=Math.floor(top/gridStep),ez=Math.ceil(bottom/gridStep);
   const lineEvery=Math.max(1,Math.ceil(18/spacing));
   const labelEvery=Math.max(lineEvery,Math.ceil(82/spacing));
   const firstX=Math.ceil(sx/lineEvery)*lineEvery,lastX=Math.floor(ex/lineEvery)*lineEvery;
   const firstZ=Math.ceil(sz/lineEvery)*lineEvery,lastZ=Math.floor(ez/lineEvery)*lineEvery;
   const labelStartX=Math.ceil(sx/labelEvery)*labelEvery,labelEndX=Math.floor(ex/labelEvery)*labelEvery;
   const labelStartZ=Math.ceil(sz/labelEvery)*labelEvery,labelEndZ=Math.floor(ez/labelEvery)*labelEvery;
-  // Draw ordinary grid lines first, then stronger reference lines exactly
-  // where the side labels are placed.
   ctx.beginPath();ctx.lineWidth=0.9;ctx.strokeStyle=palette.minor;
-  for(let i=firstX;i<=lastX;i+=lineEvery){if(i%labelEvery!==0){let px=ox+i*STEP*scale;ctx.moveTo(px,0);ctx.lineTo(px,H)}}
-  for(let j=firstZ;j<=lastZ;j+=lineEvery){if(j%labelEvery!==0){let py=oy+j*STEP*scale;ctx.moveTo(0,py);ctx.lineTo(W,py)}}
+  for(let i=firstX;i<=lastX;i+=lineEvery){if(i%labelEvery!==0){let px=ox+i*gridStep*scale;ctx.moveTo(px,0);ctx.lineTo(px,H)}}
+  for(let j=firstZ;j<=lastZ;j+=lineEvery){if(j%labelEvery!==0){let py=oy+j*gridStep*scale;ctx.moveTo(0,py);ctx.lineTo(W,py)}}
   ctx.stroke();
   ctx.beginPath();ctx.lineWidth=1.25;ctx.strokeStyle=palette.major;
-  for(let i=labelStartX;i<=labelEndX;i+=labelEvery){let px=ox+i*STEP*scale;ctx.moveTo(px,0);ctx.lineTo(px,H)}
-  for(let j=labelStartZ;j<=labelEndZ;j+=labelEvery){let py=oy+j*STEP*scale;ctx.moveTo(0,py);ctx.lineTo(W,py)}
+  for(let i=labelStartX;i<=labelEndX;i+=labelEvery){let px=ox+i*gridStep*scale;ctx.moveTo(px,0);ctx.lineTo(px,H)}
+  for(let j=labelStartZ;j<=labelEndZ;j+=labelEvery){let py=oy+j*gridStep*scale;ctx.moveTo(0,py);ctx.lineTo(W,py)}
   ctx.stroke();
   ctx.font='500 11px system-ui';ctx.fillStyle=palette.label;
-  for(let i=labelStartX;i<=labelEndX;i+=labelEvery){let px=ox+i*STEP*scale;if(i!==0&&px>3&&px<W-34){const label=String(regionView?i:i*STEP);ctx.fillStyle=palette.labelBg;ctx.fillRect(px+1,1,ctx.measureText(label).width+6,16);ctx.fillStyle=palette.label;ctx.fillText(label,px+4,13)}}
-  for(let j=labelStartZ;j<=labelEndZ;j+=labelEvery){let py=oy+j*STEP*scale;if(j!==0&&py>15&&py<H-3){const label=String(regionView?j:j*STEP);ctx.fillStyle=palette.labelBg;ctx.fillRect(1,py-15,ctx.measureText(label).width+7,16);ctx.fillStyle=palette.label;ctx.fillText(label,4,py-3)}}
+  for(let i=labelStartX;i<=labelEndX;i+=labelEvery){let px=ox+i*gridStep*scale;if(i!==0&&px>3&&px<W-34){const label=String(i);ctx.fillStyle=palette.labelBg;ctx.fillRect(px+1,1,ctx.measureText(label).width+6,16);ctx.fillStyle=palette.label;ctx.fillText(label,px+4,13)}}
+  for(let j=labelStartZ;j<=labelEndZ;j+=labelEvery){let py=oy+j*gridStep*scale;if(j!==0&&py>15&&py<H-3){const label=String(j);ctx.fillStyle=palette.labelBg;ctx.fillRect(1,py-15,ctx.measureText(label).width+7,16);ctx.fillStyle=palette.label;ctx.fillText(label,4,py-3)}}
  }
  // axes
  ctx.lineWidth=1.7;ctx.strokeStyle=palette.axis;ctx.beginPath();
@@ -254,7 +253,11 @@ function drawNow(){
   ctx.arc(p.x,p.y,outerEdge+1,0,Math.PI*2);
   ctx.arc(p.x,p.y,outerEdge,0,Math.PI*2,true);
   ctx.fillStyle=gridDark?'#ffffff':'#000000';ctx.fill('evenodd');
-  if(island===selected)drawIslandCallout(island,p,r);
+ }
+ // Draw the selected island's callout after every island so it always stays on top.
+ if(selected){
+  const p=worldToScreen(selected.x,selected.z),r=Math.max(4,selected.r*scale);
+  drawIslandCallout(selected,p,r);
  }
  ctx.textAlign='start';
 }
@@ -270,17 +273,37 @@ function fitAllIslands(){
 let calloutPlacement=null;
 function drawIslandCallout(island,p,r){
  const name=island.name||'Island';
+ const description=String(island.description||'').trim();
  const vals=regionView?{x:Math.round(island.x/STEP),y:Math.round((island.y||0)/STEP),z:Math.round(island.z/STEP)}:{x:Math.round(island.x),y:Math.round(island.y||0),z:Math.round(island.z)};
  const coord=`X: ${vals.x}  Y: ${vals.y}  Z: ${vals.z}`;
  ctx.save();
- const margin=12,boxH=54;
- const maxTextWidth=Math.max(40,Math.min(340,W-2*margin-20));
- ctx.font='600 16px system-ui';const titleW=Math.min(maxTextWidth,ctx.measureText(name).width);
+ const margin=12;
+ const maxTextWidth=Math.max(40,Math.min(520,W-2*margin-20));
+ ctx.font='700 16px system-ui';const titleW=Math.min(maxTextWidth,ctx.measureText(name).width);
+ ctx.font='500 12px system-ui';
+ const descriptionLines=[];
+ if(description){
+  let line='';
+  for(const word of description.split(/\s+/)){
+   const candidate=line?line+' '+word:word;
+   if(line&&(candidate.length>50||ctx.measureText(candidate).width>maxTextWidth)){descriptionLines.push(line);line=word;}
+   else line=candidate;
+   while(line.length>50||ctx.measureText(line).width>maxTextWidth){
+    let cut=Math.min(50,line.length);
+    while(cut>1&&ctx.measureText(line.slice(0,cut)).width>maxTextWidth)cut--;
+    descriptionLines.push(line.slice(0,cut));line=line.slice(cut);
+   }
+  }
+  if(line)descriptionLines.push(line);
+ }
+ const descriptionW=descriptionLines.length?Math.min(maxTextWidth,Math.max(...descriptionLines.map(line=>ctx.measureText(line).width))):0;
  ctx.font='600 15px system-ui';const coordW=Math.min(maxTextWidth,ctx.measureText(coord).width);
- const boxW=Math.min(W-2*margin,Math.max(titleW,coordW)+24);
+ const boxW=Math.min(W-2*margin,Math.max(titleW,descriptionW,coordW)+24);
+ const midY=description?27+descriptionLines.length*15:27;
+ const coordY=description?midY+28:43;
+ const boxH=description?coordY+12:54;
  const reservedAside=isAdmin()?{left:W-294,right:W-12,top:12,bottom:H-50}:null;
- // Place the callout near a diagonal from the island center, like the reference.
- const reach=Math.max(24,r*.96),midY=27;
+ const reach=Math.max(24,r*.96);
  const candidates=[
   {x:p.x+reach,y:p.y-reach-midY,side:'right',quadrant:'top'},
   {x:p.x-reach-boxW,y:p.y-reach-midY,side:'left',quadrant:'top'},
@@ -295,7 +318,6 @@ function drawIslandCallout(island,p,r){
  };
  candidates.sort((a,b)=>score(a)-score(b));
  let c=candidates[0];
- // Hysteresis: avoid switching quadrants during small zoom/redraw changes.
  if(calloutPlacement){
   const previous=candidates.find(v=>v.side===calloutPlacement.side&&v.quadrant===calloutPlacement.quadrant);
   if(previous&&score(previous)<=score(c)+48)c=previous;
@@ -306,15 +328,14 @@ function drawIslandCallout(island,p,r){
  const anchorX=c.side==='right'?c.x:c.x+boxW;
  const anchorY=c.y+midY;
  const farX=c.side==='right'?c.x+boxW:c.x;
- // A fine, smooth leader: diagonal from the island center, then a long horizontal rule
- // running through the gap between the title and the coordinate row.
  const calloutColor=gridDark?'#fff':'#111';
  ctx.strokeStyle=calloutColor;ctx.lineWidth=1.6;ctx.lineCap='round';ctx.lineJoin='round';
  ctx.beginPath();ctx.moveTo(p.x,p.y);ctx.lineTo(anchorX,anchorY);ctx.lineTo(farX,anchorY);ctx.stroke();
  ctx.fillStyle=calloutColor;ctx.textAlign=c.side==='right'?'left':'right';
  const tx=c.side==='right'?c.x+10:c.x+boxW-10;
  ctx.font='700 16px system-ui';ctx.fillText(name,tx,c.y+19,maxTextWidth);
- ctx.font='600 15px system-ui';ctx.fillText(coord,tx,c.y+43,maxTextWidth);
+ if(description){ctx.font='500 12px system-ui';descriptionLines.forEach((line,i)=>ctx.fillText(line,tx,c.y+34+i*15,maxTextWidth));}
+ ctx.font='600 15px system-ui';ctx.fillText(coord,tx,c.y+coordY,maxTextWidth);
  ctx.restore();
 }
 function hexToRgba(hex,alpha){const h=String(hex||'#5796d1').replace('#','');const n=parseInt(h.length===3?h.split('').map(c=>c+c).join(''):h,16);return `rgba(${(n>>16)&255},${(n>>8)&255},${n&255},${alpha})`}
@@ -335,7 +356,7 @@ function showEditor(){
  document.querySelector('.layout').classList.toggle('has-selection',active);
  $('emptyProperties').hidden=true;$('propertyFields').hidden=!active;
  if(!active)return;
- $('islandName').value=selected.name||'';$('islandColor').value=selected.color||'#5796d1';syncSizeInput();syncCoordinateInputs();
+ $('islandName').value=selected.name||'';$('islandDescription').value=selected.description||'';$('islandColor').value=selected.color||'#5796d1';syncSizeInput();syncCoordinateInputs();
 }
 function coordinateDisplay(value){return regionView?Math.round(value/STEP):Math.round(value)}
 function syncCoordinateInputs(){if(!selected)return;for(const [id,key] of [['islandX','x'],['islandY','y'],['islandZ','z']])$(id).value=coordinateDisplay(selected[key]||0)}
@@ -349,6 +370,7 @@ function applySizeInput(){
  selected.r=Math.max(1,Math.round(value));$('sizeValue').value=sizeDisplayValue();draw();scheduleSave();
 }
 $('islandName').addEventListener('input',()=>{if(selected){selected.name=$('islandName').value;draw();scheduleSave()}});
+$('islandDescription').addEventListener('input',()=>{if(selected){selected.description=$('islandDescription').value;draw();scheduleSave()}});
 $('islandColor').addEventListener('input',()=>{if(selected){selected.color=$('islandColor').value;draw();scheduleSave()}});
 $('sizeMeasure').addEventListener('change',syncSizeInput);
 $('sizeValue').addEventListener('change',applySizeInput);$('sizeValue').addEventListener('keydown',e=>{if(e.key==='Enter'){applySizeInput();$('sizeValue').blur()}});
@@ -370,7 +392,7 @@ function selectAt(x,y){
 canvas.addEventListener('pointerdown',e=>{
  const r=wrap.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top;pointer={x,y};
  if(mode==='circle'&&isAdmin()){
-  const w=snapWorld(screenToWorld(x,y),regionView),a={name:'Island '+(islands.length+1),color:'#5796d1',x:w.x,y:0,z:w.z,r:24};
+  const w=snapWorld(screenToWorld(x,y),regionView),a={name:'Island '+(islands.length+1),description:'',color:'#5796d1',x:w.x,y:0,z:w.z,r:24};
   islands.push(a);selected=a;calloutPlacement=null;setMode('select');showEditor();draw();scheduleSave();canvas.setPointerCapture(e.pointerId);return;
  }
  // Defer selection until pointerup. A gesture that moves beyond the small
